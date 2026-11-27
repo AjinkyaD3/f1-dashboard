@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { F1State, STATIC_BASE } from './lib/state.js';
 import { LiveClient } from './lib/live.js';
-import { DelayBuffer } from './lib/delay.js';
+import { DelayBuffer, parseClock } from './lib/delay.js';
 import { ReplayEngine, listYear, cacheStats } from './lib/replay.js';
 import { standings } from './lib/jolpica.js';
 import { Scheduler } from './lib/schedule.js';
@@ -109,9 +109,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/live/sync' && req.method === 'POST') {
       // user types the session clock shown on TV; the difference is the broadcast delay
       const { remaining } = await body(req);
-      const tv = String(remaining || '').split(':').map(Number);
-      if (!tv.length || tv.some(Number.isNaN)) return json(res, 400, { error: 'Use a clock like 0:45:12' });
-      const tvSec = tv.reduce((a, n) => a * 60 + n, 0);
+      const tvSec = parseClock(remaining);
+      if (tvSec == null) return json(res, 400, { error: 'Use the TV clock, e.g. 52:30' });
       const ours = delay.liveRemaining();
       if (ours == null) return json(res, 409, { error: 'No session clock received yet' });
       return json(res, 200, { delay: delay.setDelay(Math.max(0, Math.round(tvSec - ours))) });

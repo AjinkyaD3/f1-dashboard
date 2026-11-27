@@ -18,6 +18,7 @@ buf.setDelay(0, T + 11000); assert.deepEqual(applied, [1, 2, 3]);     // lowerin
 ok('delay buffer holds back, rebuilds on increase, catches up on decrease');
 
 assert.equal(parseClock('1:02:03'), 3723); assert.equal(parseClock('02:03'), 123); assert.equal(parseClock('x'), null);
+assert.equal(parseClock('52.30'), 3150); assert.equal(parseClock('52:30'), 3150); assert.equal(parseClock(' 0:52:30 '), 3150);
 buf.log.push({ at: T, topic: 'ExtrapolatedClock', data: { Remaining: '00:10:00', Extrapolating: true, Utc: new Date(T).toISOString() } });
 assert.equal(buf.liveRemaining(T + 60000), 540);
 ok('session clock parsing and extrapolation');
