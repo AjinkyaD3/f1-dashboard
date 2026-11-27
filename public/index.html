@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>F1 Pit Wall — Live Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span>PIT WALL</div>
+    <div class="session">
+      <div id="sessTitle" class="sess-title">No session</div>
+      <div id="sessSub" class="sess-sub">Choose Live or load a Replay</div>
+    </div>
+    <div class="pills">
+      <span id="partPill" class="pill" hidden></span>
+      <span id="trackPill" class="pill">—</span>
+      <span id="lapPill" class="pill">Lap –</span>
+      <span id="clockPill" class="pill" title="Session time remaining">–:–:–</span>
+    </div>
+    <div id="wxStrip" class="wx-strip"></div>
+    <div class="status"><span id="statusDot" class="sdot"></span><span id="statusText">Idle</span></div>
+  </header>
+
+  <section class="controls">
+    <div class="group">
+      <button id="btnLive" class="btn primary">● Go Live</button>
+      <button id="btnStop" class="btn">Stop</button>
+    </div>
+    <div class="group">
+      <label>Replay</label>
+      <select id="selYear"></select>
+      <select id="selMeeting"><option>Loading…</option></select>
+      <select id="selSession"></select>
+      <button id="btnLoad" class="btn">Load</button>
+    </div>
+    <div class="group transport" id="transport" hidden>
+      <button id="btnPlay" class="btn" title="Play / pause (space)">▶</button>
+      <button id="btnBack" class="btn" title="Back 30s">−30s</button>
+      <button id="btnFwd" class="btn" title="Forward 30s">+30s</button>
+      <button id="btnStart" class="btn" title="Jump to session start">⏮ Start</button>
+      <input id="seek" type="range" min="0" max="1000" value="0" />
+      <span id="tLabel" class="mono">0:00:00</span>
+      <select id="selSpeed">
+        <option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+        <option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option>
+      </select>
+    </div>
+    <nav class="group tabs">
+      <button class="tab active" data-tab="live">Live</button>
+      <button class="tab" data-tab="analysis">Race analysis</button>
+      <button class="tab" data-tab="telemetry">Telemetry</button>
+      <button class="tab" data-tab="stats">Stats</button>
+      <button class="tab" data-tab="season">Season</button>
+    </nav>
+  </section>
+
+  <!-- ===================== LIVE ===================== -->
+  <main id="tab-live" class="grid-live">
+    <section class="card tower">
+      <div class="card-h">Timing <span class="hint">mini-sectors · click a driver</span>
+        <span class="legend-inline"><i class="seg s2051"></i>overall best <i class="seg s2049"></i>personal best <i class="seg s2048"></i>slower <i class="seg s2064"></i>pit</span>
+      </div>
+      <div class="table-wrap">
+        <table id="tower">
+          <thead><tr>
+            <th>P</th><th title="Places gained vs grid">±</th><th>Driver</th><th>Gap</th><th>Int</th>
+            <th>Last</th><th>Best</th><th class="sec">Sector 1</th><th class="sec">Sector 2</th><th class="sec">Sector 3</th>
+            <th>Tyre</th><th>Strategy</th><th>Pit</th><th>Laps</th><th title="Speed trap (km/h)">ST</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="card">
+        <div class="card-h">Track map <span id="mapNote" class="hint"></span></div>
+        <canvas id="mapCanvas" class="map-cv"></canvas>
+      </section>
+
+      <section class="card">
+        <div class="card-h">Driver <span id="dcTitle" class="hint">select a driver</span></div>
+        <div id="driverCard" class="dcard"><div class="empty">Click a row in the timing tower.</div></div>
+        <div id="telLocked" class="locked" hidden>
+          F1 locks live car telemetry and positions to F1 TV during sessions.
+          Load this session in <b>Replay</b> after it ends to get everything.
+        </div>
+        <div id="telLive" class="tel-live">
+          <div class="gauges">
+            <div class="big"><span id="tSpeed">–</span><small>km/h</small></div>
+            <div class="big"><span id="tGear">–</span><small>gear</small></div>
+            <div class="big"><span id="tRpm">–</span><small>rpm</small></div>
+            <div class="big"><span id="tDrs">–</span><small>DRS</small></div>
+          </div>
+          <div class="bars">
+            <div class="hbar"><label>Throttle <b id="vThr">–</b></label><div class="track"><div id="bThr" class="fill thr"></div></div></div>
+            <div class="hbar"><label>Brake <b id="vBrk">–</b></label><div class="track"><div id="bBrk" class="fill brk"></div></div></div>
+          </div>
+          <div class="chart-box short"><canvas id="rollChart"></canvas></div>
+          <div class="hint pad">Last 60 seconds · speed (km/h)</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-h">Race control
+          <span class="chips" id="rcmFilter">
+            <button data-f="all" class="chip on">All</button><button data-f="flag" class="chip">Flags</button>
+            <button data-f="pen" class="chip">Penalties</button><button data-f="tl" class="chip">Track limits</button><button data-f="sc" class="chip">SC/VSC</button>
+          </span>
+        </div>
+        <ul id="rcm" class="feed"></ul>
+      </section>
+
+      <section class="card">
+        <div class="card-h">Team radio</div>
+        <ul id="radio" class="feed short"></ul>
+      </section>
+    </aside>
+  </main>
+
+  <!-- ===================== ANALYSIS ===================== -->
+  <main id="tab-analysis" class="page" hidden>
+    <div class="picker">
+      <span class="hint">Drivers:</span>
+      <button class="btn sm" data-pick="5">Top 5</button><button class="btn sm" data-pick="10">Top 10</button>
+      <button class="btn sm" data-pick="all">All</button><button class="btn sm" data-pick="none">None</button>
+      <div id="driverChips" class="dchips"></div>
+    </div>
+    <div class="grid-2">
+      <section class="card"><div class="card-h">Lap times <span class="hint">per lap</span> <label class="hint"><input type="checkbox" id="hidePit" checked /> hide in/out laps &amp; slow laps</label></div><div class="chart-box"><canvas id="lapChart"></canvas></div></section>
+      <section class="card"><div class="card-h">Gap to leader <span class="hint">seconds, per lap</span></div><div class="chart-box"><canvas id="gapChart"></canvas></div></section>
+      <section class="card wide"><div class="card-h">Positions by lap <span class="hint">shaded = Safety Car / VSC / red flag laps</span></div><div class="chart-box tall"><canvas id="posChart"></canvas></div></section>
+      <section class="card wide"><div class="card-h">Tyre strategy <span class="hint">faded = used set at fitting</span></div><div class="chart-box auto"><canvas id="stintChart"></canvas></div></section>
+      <section class="card"><div class="card-h">Lap time by tyre age <span class="hint">degradation, selected drivers</span></div><div class="chart-box"><canvas id="degChart"></canvas></div></section>
+      <section class="card"><div class="card-h">Track &amp; air temperature <span class="hint">°C, minutes into feed</span></div><div class="chart-box"><canvas id="wxChart"></canvas></div></section>
+    </div>
+  </main>
+
+  <!-- ===================== TELEMETRY ===================== -->
+  <main id="tab-telemetry" class="page" hidden>
+    <div class="picker">
+      <label>Driver A <select id="telA"></select></label>
+      <label>Driver B <select id="telB"></select></label>
+      <label>Lap <select id="telKind"><option value="best">Personal best</option><option value="last">Last completed</option></select></label>
+      <span id="telInfo" class="hint"></span>
+    </div>
+    <div id="telEmpty" class="card empty big-empty" hidden></div>
+    <div id="telPanels">
+      <div class="tel-sum" id="telSum"></div>
+      <div class="grid-1">
+        <section class="card"><div class="card-h">Speed <span class="hint">km/h vs distance (m)</span></div><div class="chart-box"><canvas id="cSpeed"></canvas></div></section>
+        <section class="card"><div class="card-h">Delta <span class="hint">seconds B vs A · above 0 = B is behind</span></div><div class="chart-box short"><canvas id="cDelta"></canvas></div></section>
+        <div class="grid-2">
+          <section class="card"><div class="card-h">Throttle <span class="hint">%</span></div><div class="chart-box short"><canvas id="cThr"></canvas></div></section>
+          <section class="card"><div class="card-h">Brake <span class="hint">on / off</span></div><div class="chart-box short"><canvas id="cBrk"></canvas></div></section>
+          <section class="card"><div class="card-h">Gear</div><div class="chart-box short"><canvas id="cGear"></canvas></div></section>
+          <section class="card"><div class="card-h">RPM</div><div class="chart-box short"><canvas id="cRpm"></canvas></div></section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===================== STATS ===================== -->
+  <main id="tab-stats" class="page" hidden>
+    <div class="grid-2">
+      <section class="card wide"><div class="card-h">Sectors &amp; ideal lap <span class="hint">ideal = sum of personal best sectors; purple = session best</span></div><div class="table-wrap"><table id="tSectors" class="plain"></table></div></section>
+      <section class="card wide"><div class="card-h">Speed traps <span class="hint">best km/h · I1, I2 = intermediates, FL = finish line, ST = speed trap</span></div><div id="traps" class="traps"></div></section>
+      <section class="card"><div class="card-h">Pit stops</div><div class="table-wrap"><table id="tPits" class="plain"></table></div></section>
+      <section class="card"><div class="card-h">Track status log</div><div class="table-wrap"><table id="tStatus" class="plain"></table></div></section>
+      <section class="card"><div class="card-h">Live championship — drivers <span class="hint">projected if the race ended now</span></div><div class="table-wrap"><table id="tPredD" class="plain"></table></div></section>
+      <section class="card"><div class="card-h">Live championship — teams</div><div class="table-wrap"><table id="tPredT" class="plain"></table></div></section>
+    </div>
+  </main>
+
+  <!-- ===================== SEASON ===================== -->
+  <main id="tab-season" class="page" hidden>
+    <div class="grid-2">
+      <section class="card"><div class="card-h">Driver standings</div><table id="stDrivers" class="plain"></table></section>
+      <section class="card"><div class="card-h">Constructor standings</div><table id="stTeams" class="plain"></table></section>
+      <section class="card"><div class="card-h" id="lastRaceH">Last race</div><table id="lastRace" class="plain"></table></section>
+      <section class="card"><div class="card-h">Calendar</div><table id="calendar" class="plain"></table></section>
+    </div>
+  </main>
+
+  <footer class="foot">
+    Data: F1 live timing (free streams) · F1 static archive (replay, telemetry, positions, radio) · Jolpica (standings). Unofficial, not affiliated with Formula 1.
+  </footer>
+  <script src="/charts.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "name": "f1-dashboard",
+  "version": "1.0.0",
+  "description": "Free F1 dashboard combining F1 live timing (SignalR), the F1 static archive (full telemetry replay) and Jolpica (standings/calendar).",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/run.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.23.0"
+  }
+}
