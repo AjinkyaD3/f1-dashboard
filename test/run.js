@@ -6,7 +6,7 @@ import { startMock, PATH } from './mock-f1.js';
 const MOCK = 4001, APP = 3999;
 const mock = await startMock(MOCK);
 const app = spawn(process.execPath, ['server.js'], {
-  env: { ...process.env, PORT: String(APP), F1_STATIC_BASE: `http://localhost:${MOCK}/static/`, JOLPICA_BASE: `http://localhost:${MOCK}/jolpica/`, F1_LIVE_URL: `http://localhost:${MOCK}` },
+  env: { ...process.env, F1_CACHE_DIR: '/tmp/f1test-cache/archive', F1_DATA_DIR: '/tmp/f1test-cache', PORT: String(APP), F1_STATIC_BASE: `http://localhost:${MOCK}/static/`, JOLPICA_BASE: `http://localhost:${MOCK}/jolpica/`, F1_LIVE_URL: `http://localhost:${MOCK}` },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 await new Promise((r) => app.stdout.on('data', (d) => /running/.test(d) && r()));
@@ -80,8 +80,32 @@ try {
   }
   ok('telemetry: per-lap distance traces (~5 km), best & last laps, rolling 60s');
 
+  // broadcast sync for recordings: jump to a lap or to the session clock
+  let si = await post('/api/replay/sync', { lap: 5 });
+  v = await snapshot(); assert.equal(v.lap.current, 5);
+  si = await post('/api/replay/sync', { remaining: '1:55:00' });
+  assert.equal(Math.round(si.t), 60000 + 300000);
+  assert.ok((await post('/api/replay/sync', { remaining: 'nope' })).error);
+  ok('replay sync to TV: by lap and by session clock');
+
+  // team radio: same-origin proxy + transcript store
+  const radioUrl = v.radio[0]?.url || `http://localhost:${MOCK}/static/${PATH}TeamRadio/LANNOR01_4_x.mp3`;
+  const ar = await fetch(`${base}/api/radio/audio?url=${encodeURIComponent(radioUrl)}`);
+  assert.equal(ar.status, 200); assert.equal(ar.headers.get('content-type'), 'audio/mpeg');
+  assert.equal((await fetch(`${base}/api/radio/audio?url=${encodeURIComponent('https://evil.example/x.mp3')}`)).status, 400);
+  await post('/api/radio/transcript', { url: radioUrl, text: 'Box box, box box' });
+  assert.equal((await get('/api/radio/transcripts'))[radioUrl], 'Box box, box box');
+  ok('team radio audio proxy (allow-listed) and transcript store');
+
   const track = await get('/api/track');
   assert.ok(track.outline && track.outline.length > 50); ok('track outline built from a clean lap');
+
+  // second load comes from the disk cache
+  const t2 = Date.now();
+  const again = await post('/api/replay/load', { path: PATH });
+  assert.ok(again.cache.hits > 0);
+  v = await snapshot(); assert.match(v.status.message, /disk cache/);
+  ok(`second load served from disk cache (${Date.now() - t2} ms)`);
 
   // seek backwards rebuilds cleanly
   await post('/api/replay/control', { action: 'seek', value: 60000 + 150000 });
@@ -110,6 +134,18 @@ try {
   assert.equal(v.mode, 'live'); assert.equal(v.status.connected, true); assert.equal(v.status.protocol, 'signalr-core');
   assert.equal(v.track.label, 'Yellow'); assert.equal(v.drivers.find((d) => d.num === '81').last, '1:34.000'); assert.equal(v.has.car, false);
   ok('live SignalR Core: handshake, cookie, subscribe, initial state, deltas');
+
+  // broadcast delay + sync to TV clock
+  const d1 = await post('/api/live/delay', { seconds: 30 });
+  assert.equal(d1.delay, 30);
+  v = await snapshot(); assert.equal(v.drivers.length, 0, 'everything held back by the delay');
+  await post('/api/live/delay', { seconds: 0 });
+  await sleep(300);
+  v = await snapshot(); assert.equal(v.drivers.length, 20);
+  const sy = await post('/api/live/sync', { remaining: '1:00:10' });
+  assert.ok(sy.delay >= 9 && sy.delay <= 11, `delay=${sy.delay}`);
+  assert.ok(v.schedule && 'enabled' in v.schedule);
+  ok(`live broadcast delay and sync-to-TV (TV 10 s behind -> delay ${sy.delay}s)`);
 
   await post('/api/stop');
   console.log(`\nAll ${pass} checks passed.`);

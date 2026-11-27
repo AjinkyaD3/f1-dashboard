@@ -20,6 +20,8 @@
       <span id="clockPill" class="pill" title="Session time remaining">–:–:–</span>
     </div>
     <div id="wxStrip" class="wx-strip"></div>
+    <button id="nextPill" class="pill next" hidden></button>
+    <button id="btnPip" class="btn sm" title="Floating mini window (picture-in-picture)">⧉ Mini</button>
     <div class="status"><span id="statusDot" class="sdot"></span><span id="statusText">Idle</span></div>
   </header>
 
@@ -27,6 +29,14 @@
     <div class="group">
       <button id="btnLive" class="btn primary">● Go Live</button>
       <button id="btnStop" class="btn">Stop</button>
+      <label class="tog" title="Connect automatically ~1 hour before every session"><input type="checkbox" id="autoLive" checked /> Auto-live</label>
+    </div>
+    <div class="group" id="delayGroup" hidden>
+      <label title="Hold live data back to match your TV stream (no spoilers)">Delay</label>
+      <input id="delay" type="range" min="0" max="120" step="1" value="0" />
+      <span id="delayLabel" class="mono">0s</span>
+      <input id="tvClock" class="txt" placeholder="TV clock 0:45:12" title="Type the session clock shown on your TV to auto-set the delay" />
+      <button id="btnTvSync" class="btn sm">Sync to TV</button>
     </div>
     <div class="group">
       <label>Replay</label>
@@ -46,6 +56,8 @@
         <option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
         <option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option>
       </select>
+      <input id="replaySync" class="txt" placeholder="Lap 23 or 0:45:12" title="Jump to what your recording shows: a lap number or the session clock" />
+      <button id="btnReplaySync" class="btn sm">Sync</button>
     </div>
     <nav class="group tabs">
       <button class="tab active" data-tab="live">Live</button>
@@ -114,7 +126,8 @@
       </section>
 
       <section class="card">
-        <div class="card-h">Team radio</div>
+        <div class="card-h">Team radio <button id="btnTrAll" class="chip" style="margin-left:auto" title="Speech-to-text runs in your browser (Whisper, free)">Transcribe all</button></div>
+        <div id="trStatus" class="hint pad" hidden></div>
         <ul id="radio" class="feed short"></ul>
       </section>
     </aside>
@@ -144,6 +157,7 @@
       <label>Driver A <select id="telA"></select></label>
       <label>Driver B <select id="telB"></select></label>
       <label>Lap <select id="telKind"><option value="best">Personal best</option><option value="last">Last completed</option></select></label>
+      <label class="tog"><input type="checkbox" id="telSmooth" /> Smooth</label>
       <span id="telInfo" class="hint"></span>
     </div>
     <div id="telEmpty" class="card empty big-empty" hidden></div>
@@ -182,6 +196,14 @@
       <section class="card"><div class="card-h" id="lastRaceH">Last race</div><table id="lastRace" class="plain"></table></section>
       <section class="card"><div class="card-h">Calendar</div><table id="calendar" class="plain"></table></section>
     </div>
+  </main>
+
+  <!-- ===================== MINI (picture-in-picture) ===================== -->
+  <main id="mini" hidden>
+    <div class="mini-h"><b id="miniTitle">—</b><span id="miniTrack" class="pill">—</span><span id="miniLap" class="pill"></span></div>
+    <canvas id="miniMap" class="mini-map"></canvas>
+    <div class="mini-scroll"><table id="miniTower" class="mini-tower"></table></div>
+    <ul id="miniRcm" class="feed mini-rcm"></ul>
   </main>
 
   <footer class="foot">

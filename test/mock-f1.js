@@ -29,6 +29,7 @@ function simulate() {
   add('SessionStatus.jsonStream', START, { Status: 'Started' });
   add('TrackStatus.jsonStream', START, { Status: '1', Message: 'AllClear' });
   add('LapCount.jsonStream', START, { CurrentLap: 1, TotalLaps: LAPS });
+  add('ExtrapolatedClock.jsonStream', START, { Utc: '2026-11-01T14:01:00Z', Remaining: '02:00:00', Extrapolating: true });
   for (let k = 0; k < 15; k++) add('WeatherData.jsonStream', START + k * 60000, { AirTemp: (24 + k * 0.1).toFixed(1), TrackTemp: (36 - k * 0.3).toFixed(1), Humidity: '48', Pressure: '1011', Rainfall: '0', WindSpeed: '1.8', WindDirection: '210' });
   add('RaceControlMessages.jsonStream', START, { Messages: [{ Utc: '2026-11-01T14:00:00', Category: 'Flag', Flag: 'GREEN', Message: 'GREEN LIGHT - PIT EXIT OPEN' }] });
 
@@ -151,6 +152,7 @@ export function startMock(port) {
     if (u === `/static/${PATH}DriverList.json`) return send(200, JSON.stringify(drivers));
     const name = u.slice(`/static/${PATH}`.length);
     if (u.startsWith(`/static/${PATH}`) && streams[name]) return send(200, streamText(name), 'text/plain');
+    if (u === `/static/${PATH}TeamRadio/LANNOR01_4_x.mp3`) return send(200, Buffer.from('ID3fake-mp3-bytes'), 'audio/mpeg');
     if (u.startsWith('/jolpica/')) { const k = u.slice('/jolpica/'.length); return jol[k] ? send(200, JSON.stringify(jol[k])) : send(404, '{}'); }
     if (u === '/signalrcore/negotiate' && req.method === 'POST') { res.setHeader('Set-Cookie', 'AWSALBCORS=abc; Path=/'); return send(200, JSON.stringify({ connectionToken: 'tok123', negotiateVersion: 1 })); }
     send(404, 'not found', 'text/plain');
@@ -164,7 +166,7 @@ export function startMock(port) {
           const m = JSON.parse(f);
           if (m.protocol === 'json') ws.send('{}' + RS);
           else if (m.type === 1 && m.target === 'Subscribe') {
-            ws.send(JSON.stringify({ type: 3, invocationId: m.invocationId, result: { SessionInfo: sessionInfo, DriverList: drivers, TimingData: streams['TimingData.jsonStream'][0][1], TrackStatus: { Status: '2', Message: 'Yellow' } } }) + RS);
+            ws.send(JSON.stringify({ type: 3, invocationId: m.invocationId, result: { SessionInfo: sessionInfo, DriverList: drivers, TimingData: streams['TimingData.jsonStream'][0][1], TrackStatus: { Status: '2', Message: 'Yellow' }, ExtrapolatedClock: { Utc: new Date().toISOString(), Remaining: '01:00:00', Extrapolating: true } } }) + RS);
             setTimeout(() => ws.send(JSON.stringify({ type: 1, target: 'feed', arguments: ['TimingData', { Lines: { '81': { LastLapTime: { Value: '1:34.000', OverallFastest: true } } } }, '2026-11-01T14:10:00Z'] }) + RS + JSON.stringify({ type: 6 }) + RS), 200);
           }
         }

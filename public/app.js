@@ -15,6 +15,8 @@ const TYRE = { SOFT: ['S', '#ff3b3b'], MEDIUM: ['M', '#f5c518'], HARD: ['H', '#e
 const TYRE_COLORS = Object.fromEntries(Object.entries(TYRE).map(([k, v]) => [k, v[1]]));
 const BAND = { '4': 'rgba(255,181,71,.10)', '6': 'rgba(255,181,71,.07)', '7': 'rgba(255,181,71,.05)', '5': 'rgba(225,6,0,.14)', '2': 'rgba(245,197,24,.04)' };
 
+const MINI = new URLSearchParams(location.search).has('mini');
+if (MINI) document.body.classList.add('mini');
 let view = null, selected = null, tab = 'live', seeking = false, sessionKey = '', lastReplayT = 0;
 let analysis = null, outline = null, clientPts = [], rcmFilter = 'all';
 const chosen = new Set(); let chosenInit = false;
@@ -31,7 +33,7 @@ function onView() {
   const t = v.replay?.t ?? 0;
   if (key !== sessionKey || (v.mode === 'replay' && t < lastReplayT - 5000)) {
     if (key !== sessionKey) { outline = null; chosenInit = false; chosen.clear(); analysis = null; }
-    sessionKey = key; clientPts = [];
+    sessionKey = key; clientPts = []; for (const k in anim) delete anim[k];
   }
   lastReplayT = t;
   if (!selected && v.drivers.length) selected = v.drivers[0].num;
@@ -40,8 +42,10 @@ function onView() {
   if (clientPts.length > 8000) clientPts = clientPts.filter((_, i) => i % 2 === 0);
 
   setStatus(!!v.status?.connected, `${v.status?.source && v.status.source !== 'idle' ? v.status.source + ': ' : ''}${v.status?.message || ''}`);
-  renderHeader(v); renderTransport(v);
-  if (tab === 'live') { renderTower(v); renderDriverCard(v); renderRcm(v); renderRadio(v); drawMap(v); }
+  updateTargets(v);
+  if (MINI) { renderMini(v); return; }
+  renderHeader(v); renderTransport(v); renderControls(v);
+  if (tab === 'live') { renderTower(v); renderDriverCard(v); renderRcm(v); renderRadio(v); }
   if (tab === 'stats') renderStats();
   syncTelSelects(v);
 }
@@ -140,28 +144,56 @@ async function pollTrack() {
   try { const r = await getJSON('/api/track'); if (r.outline) outline = r.outline; } catch {}
 }
 setInterval(pollTrack, 4000);
-function drawMap(v) {
-  const [ctx, w, h] = Charts.fit($('#mapCanvas'));
+// Smooth car movement: interpolate between position updates (~1 Hz from F1).
+const anim = {};
+function curPos(a, now) {
+  if (now >= a.t1 || a.t1 === a.t0) return [a.tx, a.ty];
+  const f = (now - a.t0) / (a.t1 - a.t0);
+  return [a.fx + (a.tx - a.fx) * f, a.fy + (a.ty - a.fy) * f];
+}
+function updateTargets(v) {
+  const now = performance.now();
+  const fast = v.mode === 'replay' && ((v.replay?.speed || 1) > 4 || !v.replay?.playing);
+  for (const [n, p] of Object.entries(v.pos || {})) {
+    if (!(p.x || p.y)) continue;
+    const a = anim[n];
+    if (!a) { anim[n] = { fx: p.x, fy: p.y, tx: p.x, ty: p.y, t0: now, t1: now, last: now, status: p.status }; continue; }
+    a.status = p.status;
+    if (a.tx === p.x && a.ty === p.y) continue;
+    const [cx, cy] = curPos(a, now);
+    const dur = fast ? 0 : Math.min(1500, Math.max(150, now - a.last));
+    Object.assign(a, { fx: cx, fy: cy, tx: p.x, ty: p.y, t0: now, t1: now + dur, last: now });
+  }
+}
+function nearestIdx(pts, x, y) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < pts.length; i++) { const d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+function drawMap(v, cv = $('#mapCanvas'), compact = false) {
+  const [ctx, w, h] = Charts.fit(cv);
   ctx.clearRect(0, 0, w, h);
-  const cars = Object.entries(v.pos || {}).filter(([, p]) => p.x || p.y);
+  const now = performance.now();
+  const cars = Object.entries(anim).map(([n, a]) => [n, curPos(a, now), a.status]);
   const pts = outline || clientPts;
-  const note = $('#mapNote');
+  if (!compact) {
+    const note = $('#mapNote');
+    note.textContent = !cars.length && !pts.length ? (v.mode === 'live' ? 'positions are F1 TV-only live' : '') : (outline ? '' : 'building track outline…');
+  }
   if (!cars.length && !pts.length) {
-    note.textContent = v.mode === 'live' ? 'positions are F1 TV-only live' : '';
     ctx.fillStyle = '#8a93a6'; ctx.font = '12px system-ui';
     ctx.fillText(v.mode === 'live' ? 'Live positions are locked by F1 — free in Replay.' : 'Load a replay to see cars on track.', 12, 22);
     return;
   }
-  note.textContent = outline ? '' : 'building track outline…';
-  const all = pts.length ? pts : cars.map(([, p]) => [p.x, p.y]);
+  const all = pts.length ? pts : cars.map(([, p]) => p);
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const [x, y] of all) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
-  const pad = 22, s = Math.min((w - pad * 2) / ((maxX - minX) || 1), (h - pad * 2) / ((maxY - minY) || 1));
+  const pad = compact ? 12 : 22, s = Math.min((w - pad * 2) / ((maxX - minX) || 1), (h - pad * 2) / ((maxY - minY) || 1));
   const ox = (w - (maxX - minX) * s) / 2, oy = (h - (maxY - minY) * s) / 2;
   const P = (x, y) => [ox + (x - minX) * s, h - (oy + (y - minY) * s)];
   if (outline) {
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    for (const [lw, col] of [[9, '#1f2533'], [3, '#3a4357']]) {
+    for (const [lw, col] of [[compact ? 6 : 9, '#1f2533'], [compact ? 2 : 3, '#3a4357']]) {
       ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
       outline.forEach(([x, y], i) => { const [a, b] = P(x, y); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
       ctx.closePath(); ctx.stroke();
@@ -170,15 +202,88 @@ function drawMap(v) {
   } else {
     ctx.fillStyle = '#3a4357'; for (const [x, y] of clientPts) { const [a, b] = P(x, y); ctx.fillRect(a, b, 1.5, 1.5); }
   }
+  // Safety Car: F1 sends no GPS for it, so place it a little ahead of the leader on the outline
+  if (v.track.code === '4' && outline && v.drivers[0] && anim[v.drivers[0].num]) {
+    const [lx, ly] = curPos(anim[v.drivers[0].num], now);
+    const i = nearestIdx(outline, lx, ly), step = Math.max(3, Math.round(outline.length * 0.025));
+    const [a, b] = P(...outline[(i + step) % outline.length]);
+    ctx.fillStyle = '#ffb547'; ctx.beginPath(); ctx.roundRect(a - 12, b - 8, 24, 16, 4); ctx.fill();
+    ctx.fillStyle = '#0b0d12'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('SC', a, b + 0.5);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
   const byNum = Object.fromEntries(v.drivers.map((d) => [d.num, d]));
   const order = cars.sort(([a], [b]) => (a === selected) - (b === selected));
-  for (const [num, p] of order) {
-    const d = byNum[num]; const [a, b] = P(p.x, p.y); const sel = num === selected;
-    ctx.beginPath(); ctx.arc(a, b, sel ? 8 : 6, 0, Math.PI * 2); ctx.fillStyle = d?.color || '#fff'; ctx.fill();
+  for (const [num, [x, y]] of order) {
+    const d = byNum[num]; const [a, b] = P(x, y); const sel = num === selected && !compact;
+    ctx.beginPath(); ctx.arc(a, b, sel ? 8 : compact ? 4.5 : 6, 0, Math.PI * 2); ctx.fillStyle = d?.color || '#fff'; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = sel ? '#fff' : '#0a0c11'; ctx.stroke();
-    ctx.fillStyle = sel ? '#fff' : '#c9cfdb'; ctx.font = `${sel ? 'bold ' : ''}10px system-ui`; ctx.fillText(d?.tla || num, a + 9, b - 7);
+    if (!compact || (d && d.pos <= 3)) { ctx.fillStyle = sel ? '#fff' : '#c9cfdb'; ctx.font = `${sel ? 'bold ' : ''}10px system-ui`; ctx.fillText(d?.tla || num, a + 8, b - 6); }
   }
 }
+(function loop() {
+  if (view) { if (MINI) drawMap(view, $('#miniMap'), true); else if (tab === 'live') drawMap(view); }
+  requestAnimationFrame(loop);
+})();
+
+// ---------------- mini window (picture-in-picture) ----------------
+function renderMini(v) {
+  const s = v.session;
+  $('#miniTitle').textContent = s.meeting ? `${s.meeting} · ${s.name}` : 'Waiting for session…';
+  const tp = $('#miniTrack'); tp.textContent = v.track.label || '—';
+  tp.className = 'pill ' + ({ '1': 'g', '2': 'y', '4': 'sc', '5': 'r', '6': 'sc', '7': 'sc' }[v.track.code] || '');
+  $('#miniLap').textContent = v.lap ? `L${v.lap.current ?? '–'}/${v.lap.total ?? '–'}` : (v.clock?.remaining || '');
+  const race = s.type === 'Race';
+  $('#miniTower').innerHTML = v.drivers.map((d) => {
+    const [l, c] = d.tyre ? (TYRE[d.tyre.compound] || ['?', '#888']) : ['', '#888'];
+    return `<tr class="${d.retired ? 'out' : ''}"><td class="p">${d.pos === 99 ? '' : d.pos}</td><td><span class="drv"><span class="bar" style="background:${esc(d.color)}"></span>${esc(d.tla)}</span></td>
+      <td>${esc(race ? (d.pos === 1 ? d.gap : d.interval) : d.gap)}</td><td>${l ? `<b style="color:${c}">${l}</b>${d.tyre.age ?? ''}` : ''}</td><td class="${tcls(d.lastPB, d.lastOB)}">${esc(d.last)}</td></tr>`;
+  }).join('');
+  $('#miniRcm').innerHTML = v.rcm.slice(0, 4).map((m) => `<li><time>${esc(utcTime(m.Utc))}</time><span>${esc(m.Message)}</span></li>`).join('');
+}
+async function openMini() {
+  const url = '/?mini=1';
+  if ('documentPictureInPicture' in window) {
+    try {
+      const pip = await documentPictureInPicture.requestWindow({ width: 360, height: 640 });
+      pip.document.body.style.cssText = 'margin:0;background:#0a0c11';
+      const f = pip.document.createElement('iframe');
+      f.src = url; f.style.cssText = 'border:0;width:100vw;height:100vh;display:block';
+      pip.document.body.appendChild(f);
+      return;
+    } catch (e) { console.warn('PiP failed, opening a popup instead', e); }
+  }
+  window.open(url, 'pitwall-mini', 'width=380,height=700');
+}
+$('#btnPip').onclick = openMini;
+
+// ---------------- live controls: delay, TV sync, auto-live, next session ----------------
+let delayDrag = false;
+const fmtIn = (ms) => { const m = Math.round(ms / 60000); if (m < 60) return `${m}m`; const h = Math.floor(m / 60); if (h < 48) return `${h}h ${m % 60}m`; return `${Math.floor(h / 24)}d ${h % 24}h`; };
+function renderControls(v) {
+  $('#delayGroup').hidden = v.mode !== 'live';
+  if (!delayDrag) { $('#delay').value = v.delay || 0; $('#delayLabel').textContent = `${v.delay || 0}s`; }
+  $('#autoLive').checked = !!v.schedule?.enabled;
+  const np = $('#nextPill'); const sc = v.schedule || {};
+  np.classList.remove('live');
+  if (sc.current && v.mode !== 'live') { np.hidden = false; np.classList.add('live'); np.textContent = `● ${sc.current.name} window open — go live`; }
+  else if (sc.current) { np.hidden = false; np.textContent = `${sc.current.race} · ${sc.current.name}`; }
+  else if (sc.next) { np.hidden = false; np.textContent = `Next: ${sc.next.race.replace(' Grand Prix', ' GP')} · ${sc.next.name} in ${fmtIn(sc.next.start - Date.now())}`; }
+  else np.hidden = true;
+}
+$('#nextPill').onclick = () => { if ($('#nextPill').classList.contains('live')) post('/api/live/start'); };
+$('#delay').oninput = (e) => { delayDrag = true; $('#delayLabel').textContent = `${e.target.value}s`; };
+$('#delay').onchange = async (e) => { await post('/api/live/delay', { seconds: Number(e.target.value) }); delayDrag = false; };
+$('#btnTvSync').onclick = async () => {
+  const r = await post('/api/live/sync', { remaining: $('#tvClock').value });
+  setStatus(!r.error, r.error ? r.error : `Synced to TV: delay ${r.delay}s`);
+};
+$('#autoLive').onchange = (e) => post('/api/auto', { enabled: e.target.checked });
+$('#btnReplaySync').onclick = async () => {
+  const raw = $('#replaySync').value.trim();
+  const m = /^(?:lap\s*)?(\d{1,3})$/i.exec(raw);
+  const r = await post('/api/replay/sync', m ? { lap: Number(m[1]) } : { remaining: raw });
+  if (r.error) setStatus(false, r.error);
+};
 
 // ---------------- race control + radio ----------------
 const RCM_F = {
@@ -196,14 +301,44 @@ function renderRcm(v) {
     return `<li><span class="flag ${esc(flag)}"></span><time>${esc(utcTime(m.Utc))}${m.Lap ? ` L${esc(m.Lap)}` : ''}</time><span>${esc(m.Message)}</span></li>`;
   }).join('') : '<li class="empty">No messages.</li>';
 }
-let radioSig = '';
+let radioSig = '', transcripts = {}, asr = null, asrLoading = null;
+async function loadTranscripts() { try { transcripts = await getJSON('/api/radio/transcripts'); radioSig = ''; if (view) renderRadio(view); } catch {} }
+loadTranscripts(); setInterval(loadTranscripts, 30000);
 function renderRadio(v) {
-  const sig = v.radio.map((r) => r.url).join('|') + v.drivers.length;
+  const sig = v.radio.map((r) => r.url).join('|') + v.drivers.length + Object.keys(transcripts).length;
   if (sig === radioSig) return; radioSig = sig;  // re-rendering would stop playing audio
   const byNum = Object.fromEntries(v.drivers.map((d) => [d.num, d]));
-  $('#radio').innerHTML = v.radio.length ? v.radio.map((r) => `<li><time>${esc(utcTime(r.utc))}</time><b style="min-width:34px">${esc(byNum[r.num]?.tla || r.num)}</b>${r.url ? `<audio controls preload="none" src="${esc(r.url)}"></audio>` : ''}</li>`).join('')
-    : `<li class="empty">${v.mode === 'live' ? 'Live team radio is F1 TV-only; free in Replay.' : 'No radio clips yet.'}</li>`;
+  $('#radio').innerHTML = v.radio.length ? v.radio.map((r) => {
+    const tr = r.url && transcripts[r.url];
+    return `<li class="rad"><time>${esc(utcTime(r.utc))}</time><b style="min-width:34px">${esc(byNum[r.num]?.tla || r.num)}</b>${r.url ? `<audio controls preload="none" src="${esc(r.url)}"></audio>` : ''}
+      ${r.url && !tr ? `<button class="chip small" data-tr="${esc(r.url)}">Aa</button>` : ''}${tr ? `<span class="tr">“${esc(tr)}”</span>` : ''}</li>`;
+  }).join('') : `<li class="empty">${v.mode === 'live' ? 'Live team radio is F1 TV-only; free in Replay.' : 'No radio clips yet.'}</li>`;
 }
+async function getAsr() {
+  if (asr) return asr;
+  if (!asrLoading) {
+    const st = $('#trStatus'); st.hidden = false; st.textContent = 'Loading speech model (Whisper, ~75 MB, first time only)…';
+    asrLoading = import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3')
+      .then(({ pipeline }) => pipeline('automatic-speech-recognition', 'Xenova/whisper-base.en'))
+      .then((p) => { asr = p; st.hidden = true; return p; })
+      .catch((e) => { asrLoading = null; st.textContent = `Could not load the speech model: ${e.message}`; throw e; });
+  }
+  return asrLoading;
+}
+async function transcribe(url) {
+  const st = $('#trStatus');
+  try {
+    const p = await getAsr();
+    st.hidden = false; st.textContent = 'Transcribing…';
+    const out = await p(`/api/radio/audio?url=${encodeURIComponent(url)}`);
+    const text = (out?.text || '').trim() || '(no speech detected)';
+    transcripts[url] = text; radioSig = '';
+    await post('/api/radio/transcript', { url, text });
+    st.hidden = true; if (view) renderRadio(view);
+  } catch (e) { st.hidden = false; st.textContent = `Transcription failed: ${e.message}`; }
+}
+$('#radio').addEventListener('click', (e) => { const b = e.target.closest('[data-tr]'); if (b) { b.disabled = true; b.textContent = '…'; transcribe(b.dataset.tr); } });
+$('#btnTrAll').onclick = async () => { for (const r of (view?.radio || [])) if (r.url && !transcripts[r.url]) await transcribe(r.url); };
 
 // ---------------- analysis ----------------
 const lapChart = new Charts.LineChart($('#lapChart'), { xInt: true, tipX: (v) => `Lap ${v}`, yFmt: (v) => fmtLap(v), tipFmt: (v) => fmtLap(v, true), xLabel: 'lap', empty: 'Lap times appear as laps are completed' });
@@ -290,7 +425,7 @@ function syncTelSelects(v) {
   $('#telA').value = a && v.drivers.some((d) => d.num === a) ? a : v.drivers[0]?.num || '';
   $('#telB').value = b && v.drivers.some((d) => d.num === b) ? b : v.drivers[1]?.num || v.drivers[0]?.num || '';
 }
-['#telA', '#telB', '#telKind'].forEach((s) => $(s).onchange = () => pollTelemetry());
+['#telA', '#telB', '#telKind', '#telSmooth'].forEach((s) => $(s).onchange = () => pollTelemetry());
 
 function interpT(samples, d) { // time at distance d (samples sorted by distance)
   let lo = 0, hi = samples.length - 1;
@@ -321,7 +456,9 @@ async function pollTelemetry() {
   // scale distance of B so both laps share A's lap length (integration drift)
   const L = laps[0][1].samples[laps[0][1].samples.length - 1][0] || 1;
   const norm = laps.map(([n, l], i) => { const Ln = l.samples[l.samples.length - 1][0] || 1; return { n, l, i, s: l.samples.map((x) => [x[0] * (L / Ln), ...x.slice(1)]) }; });
-  const mk = (idx) => norm.map(({ n, i, s }) => ({ id: n + i, label: `${meta[n]?.tla || n} L${laps[i][1].lap}`, color: colorOf(n, i), dash: i === 1, width: 1.6, points: s.map((x) => [x[0], x[idx]]) }));
+  const smooth = $('#telSmooth').checked;
+  const ma = (pts) => { if (!smooth) return pts; const k = 2; return pts.map((p, j) => { let sum = 0, c = 0; for (let q = Math.max(0, j - k); q <= Math.min(pts.length - 1, j + k); q++) if (pts[q][1] != null) { sum += pts[q][1]; c++; } return [p[0], c ? sum / c : null]; }); };
+  const mk = (idx) => norm.map(({ n, i, s }) => ({ id: n + i, label: `${meta[n]?.tla || n} L${laps[i][1].lap}`, color: colorOf(n, i), dash: i === 1, width: 1.6, points: [1, 2, 5].includes(idx) ? ma(s.map((x) => [x[0], x[idx]])) : s.map((x) => [x[0], x[idx]]) }));
   telCharts.speed.set({ series: mk(1) });
   telCharts.thr.set({ series: mk(2) });
   telCharts.brk.set({ series: mk(3).map((s) => ({ ...s, step: true })) });
